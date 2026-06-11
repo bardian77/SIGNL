@@ -1,0 +1,149 @@
+# NemoClaw / OpenShell policy preset for the signl Kalshi trading bot.
+#
+# Default posture: deny everything, then allow only what signl actually needs.
+# Apply with:  openclaw run --policy ~/kalshi-signl/policies/kalshi.yaml ...
+
+version: 1
+name: kalshi-signl
+description: >
+  Sandboxes the signl trading bot. Allows outbound HTTPS to Kalshi, NVIDIA
+  Nemotron, and the Telegram Bot API. Read/write access is limited to the
+  workspace directory and the SQLite database. python3 is the only executable
+  allowed to run.
+
+default_action: deny
+
+#########################################################################
+# Network
+#########################################################################
+network:
+  default: deny
+  allow:
+    # ---- Kalshi (demo + prod) -------------------------------------------------
+    - description: Kalshi demo trading API
+      host: demo-api.kalshi.co
+      protocol: https
+      port: 443
+      path_prefix: /trade-api/v2/
+      methods: [GET, POST, DELETE]
+
+    - description: Kalshi production trading API
+      host: trading.kalshi.com
+      protocol: https
+      port: 443
+      path_prefix: /trade-api/v2/
+      methods: [GET, POST, DELETE]
+
+    # ---- NVIDIA Nemotron (OpenAI-compatible) ---------------------------------
+    - description: NVIDIA hosted Nemotron via OpenAI-compatible API
+      host: integrate.api.nvidia.com
+      protocol: https
+      port: 443
+      path_prefix: /v1/
+      methods: [GET, POST]
+
+    # ---- Telegram Bot API ----------------------------------------------------
+    - description: Telegram Bot API (outbound notifications + command replies)
+      host: api.telegram.org
+      protocol: https
+      port: 443
+      methods: [GET, POST]
+
+    # ---- News search (best-effort, used by sentiment.search_news) ------------
+    - description: Google News RSS feed for headlines
+      host: news.google.com
+      protocol: https
+      port: 443
+      methods: [GET]
+
+  deny:
+    - description: Block all other outbound traffic
+      host: "*"
+      protocol: "*"
+
+#########################################################################
+# Filesystem
+#########################################################################
+filesystem:
+  default: deny
+
+  read_write:
+    - path: ~/kalshi-signl/sandbox/workspace
+      recursive: true
+      description: Source files, SQLite DB, and scratch state.
+
+    - path: ~/kalshi-signl/sandbox/workspace/signl.db
+      description: SQLite database file (explicit allow for clarity).
+
+    - path: /tmp/signl-last-scan.log
+      description: Most recent scan log (for cron debugging).
+
+  read_only:
+    - path: ~/kalshi-signl/policies
+      recursive: true
+      description: Policy file itself; readable so OpenClaw can re-load.
+
+    - path: ~/kalshi-signl/sandbox/skills
+      recursive: true
+      description: Skill manifests are read-only at runtime.
+
+    - path: ~/kalshi-signl/.env
+      description: Secrets file loaded by python-dotenv.
+
+    - path: ~/kalshi-signl/.env.example
+      description: Reference template.
+
+    - path: ~/kalshi-signl/.kalshi-private-key.pem
+      description: RSA private key used to sign every Kalshi request.
+
+  deny:
+    - path: "*"
+      recursive: true
+      description: Everything else is denied by default.
+
+#########################################################################
+# Process execution
+#########################################################################
+exec:
+  default: deny
+  allow:
+    - binary: python3
+      description: Only python3 may be launched. Scripts must live under the workspace.
+      working_dir_prefix: ~/kalshi-signl/sandbox/workspace
+    - binary: /usr/bin/python3
+      description: Absolute-path variant of python3 for cron lines.
+      working_dir_prefix: ~/kalshi-signl/sandbox/workspace
+  deny:
+    - binary: "*"
+      description: Block every other executable.
+
+#########################################################################
+# Environment variables
+#########################################################################
+env:
+  required:
+    - KALSHI_KEY_ID
+    - NVIDIA_API_KEY
+    - TELEGRAM_BOT_TOKEN
+  one_of:
+    - [KALSHI_PRIVATE_KEY_PATH, KALSHI_PRIVATE_KEY_PEM]
+  optional:
+    - KALSHI_PRIVATE_KEY_PASSPHRASE
+    - TELEGRAM_CHAT_ID
+    - KALSHI_BASE_URL
+    - NVIDIA_BASE_URL
+    - NVIDIA_MODEL
+    - SIGNL_MAX_POSITION_PCT
+    - SIGNL_MIN_EDGE
+    - SIGNL_KELLY_FRACTION
+    - SIGNL_SCAN_THROTTLE
+    - SIGNL_DB_PATH
+
+#########################################################################
+# Audit
+#########################################################################
+audit:
+  log_network: true
+  log_filesystem_writes: true
+  log_exec: true
+  destination: ~/kalshi-signl/sandbox/workspace/.audit.log
